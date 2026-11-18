@@ -19,6 +19,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import de.rene3d.vectorforge.data.ThemeMode
+import de.rene3d.vectorforge.ui.screens.EditorScreen
 import de.rene3d.vectorforge.ui.screens.HomeScreen
 import de.rene3d.vectorforge.ui.screens.ProjectsScreen
 import de.rene3d.vectorforge.ui.screens.SettingsScreen
@@ -62,7 +63,13 @@ fun VectorForgeApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit) {
         }
     ) { padding ->
         NavHost(navController = navController, startDestination = "home", modifier = Modifier.padding(padding)) {
-            composable("home") { HomeScreen(onOpenProjects = { navController.navigate("projects") }) }
+            composable("home") {
+                HomeScreen(
+                    onOpenEditor = { navController.navigate("editor") },
+                    onOpenProjects = { navController.navigate("projects") }
+                )
+            }
+            composable("editor") { EditorScreen() }
             composable("projects") { ProjectsScreen() }
             composable("settings") { SettingsScreen(themeMode, onThemeChange) }
         }
