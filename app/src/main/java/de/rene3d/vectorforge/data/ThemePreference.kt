@@ -23,5 +23,3 @@ class ThemePreference(private val context: Context) {
         context.vectorForgeStore.edit { it[themeKey] = mode.name }
     }
 }
-
-lateinit var themePreference: ThemePreference
