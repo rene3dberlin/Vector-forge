@@ -16,7 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun HomeScreen(onOpenProjects: () -> Unit) {
+fun HomeScreen(onOpenEditor: () -> Unit, onOpenProjects: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.Top
@@ -30,10 +30,12 @@ fun HomeScreen(onOpenProjects: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Text("Importiere ein Foto, Logo oder eine Zeichnung und bereite es für 3D-Druck, Plotter, Gravur oder Laserschnitt vor.")
                 Spacer(Modifier.height(16.dp))
+                Button(onClick = onOpenEditor) { Text("Bild importieren") }
+                Spacer(Modifier.height(8.dp))
                 Button(onClick = onOpenProjects) { Text("Projekte öffnen") }
             }
         }
         Spacer(Modifier.height(16.dp))
-        Text("Geplant: Bildaufbereitung · Schwarz-Weiß-Umwandlung · SVG-Vektorisierung · Pfadbearbeitung · Export")
+        Text("Bildaufbereitung · Schwarz-Weiß-Umwandlung · SVG-Vektorisierung · Pfadbearbeitung · Export")
     }
 }
