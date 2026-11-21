@@ -2,6 +2,9 @@ package de.rene3d.vectorforge.ui.screens
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -38,122 +41,269 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.OutputStreamWriter
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
-private enum class PreviewMode { ORIGINAL, GRAYSCALE, BLACK_WHITE }
+private enum class ConversionPreset(val title: String, val description: String) {
+    PHOTO("Foto optimieren", "Feine Tonwerte mit Floyd-Steinberg-Dithering"),
+    DETAIL("Konturen & Details", "Kanten und Linien für Gravur und Zeichnungen"),
+    SILHOUETTE("Silhouette", "Klare, geschlossene Schwarz-Weiß-Flächen"),
+    CUSTOM("Eigene Einstellungen", "Schwellwert, Kontrast und Helligkeit selbst festlegen")
+}
 
 @Composable
 fun EditorScreen() {
     val context = LocalContext.current
     var original by remember { mutableStateOf<Bitmap?>(null) }
+    var preset by remember { mutableStateOf(ConversionPreset.PHOTO) }
     var threshold by remember { mutableFloatStateOf(128f) }
-    var contrast by remember { mutableFloatStateOf(1f) }
+    var contrast by remember { mutableFloatStateOf(1.15f) }
     var brightness by remember { mutableFloatStateOf(0f) }
-    var mode by remember { mutableStateOf(PreviewMode.ORIGINAL) }
     var error by remember { mutableStateOf<String?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             try {
                 context.contentResolver.openInputStream(uri)?.use { stream ->
-                    original = BitmapFactory.decodeStream(stream)?.copy(Bitmap.Config.ARGB_8888, false)
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    context.contentResolver.openInputStream(uri)?.use { boundsStream -> BitmapFactory.decodeStream(boundsStream, null, bounds) }
+                    val sample = calculateSample(bounds.outWidth, bounds.outHeight)
+                    val decoded = BitmapFactory.decodeStream(stream, null, BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 })
+                    original = decoded
                 }
                 error = if (original == null) "Das Bild konnte nicht geöffnet werden." else null
+                status = null
             } catch (e: Exception) {
                 error = "Fehler beim Öffnen: ${e.localizedMessage ?: "Unbekannt"}"
             }
         }
     }
 
-    val preview by produceState<Bitmap?>(initialValue = null, original, threshold, contrast, brightness, mode) {
-        value = if (original == null) null else withContext(Dispatchers.Default) {
-            processPreview(original!!, threshold.toInt(), contrast, brightness.toInt(), mode)
+    val svgExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/svg+xml")) { uri ->
+        if (uri != null) exportSvg(uri, context.contentResolver.openOutputStream(uri), previewBitmap = latestPreview, onDone = { status = it; error = null }, onError = { error = it })
+    }
+    val pngExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
+        if (uri != null) {
+            try {
+                val bitmap = latestPreview ?: error("Keine Vorschau vorhanden")
+                context.contentResolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                status = "PNG erfolgreich gespeichert."
+                error = null
+            } catch (e: Exception) { error = "PNG-Export fehlgeschlagen: ${e.localizedMessage}" }
         }
     }
+
+    val preview by produceState<Bitmap?>(initialValue = null, original, threshold, contrast, brightness, preset) {
+        value = if (original == null) null else withContext(Dispatchers.Default) {
+            convertBitmap(original!!, preset, threshold.toInt(), contrast, brightness.toInt())
+        }
+    }
+    latestPreview = preview
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("Bildwerkstatt", style = MaterialTheme.typography.headlineMedium)
-        Text("Importiere ein Foto, Logo oder eine Zeichnung und bereite es für die Vektorisierung vor.")
+        Text("Bild laden, Umwandlung wählen und das Ergebnis als echte SVG-Vektorgrafik oder PNG exportieren.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { imagePicker.launch(arrayOf("image/*")) }) { Text("Bild importieren") }
             OutlinedButton(onClick = {
                 original = null
+                preset = ConversionPreset.PHOTO
                 threshold = 128f
-                contrast = 1f
+                contrast = 1.15f
                 brightness = 0f
-                mode = PreviewMode.ORIGINAL
                 error = null
+                status = null
             }) { Text("Zurücksetzen") }
         }
         if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error)
-        if (preview != null) {
+        if (status != null) Text(status!!, color = MaterialTheme.colorScheme.primary)
+
+        Text("Wie soll umgewandelt werden?", style = MaterialTheme.typography.titleLarge)
+        ConversionPreset.values().forEach { option ->
             Card(Modifier.fillMaxWidth()) {
-                Image(
-                    bitmap = preview!!.asImageBitmap(),
-                    contentDescription = "Bildvorschau",
-                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 180.dp, maxHeight = 420.dp).padding(8.dp),
-                    contentScale = ContentScale.Fit
-                )
+                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f)) {
+                            Text(option.title, style = MaterialTheme.typography.titleMedium)
+                            Text(option.description, style = MaterialTheme.typography.bodySmall)
+                        }
+                        FilterChip(selected = preset == option, onClick = { preset = option }, label = { Text(if (preset == option) "Aktiv" else "Wählen") })
+                    }
+                }
             }
-            Text("Ansicht", style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = mode == PreviewMode.ORIGINAL, onClick = { mode = PreviewMode.ORIGINAL }, label = { Text("Original") })
-                FilterChip(selected = mode == PreviewMode.GRAYSCALE, onClick = { mode = PreviewMode.GRAYSCALE }, label = { Text("Graustufen") })
-                FilterChip(selected = mode == PreviewMode.BLACK_WHITE, onClick = { mode = PreviewMode.BLACK_WHITE }, label = { Text("S/W") })
-            }
+        }
+
+        if (preset == ConversionPreset.CUSTOM) {
+            Text("Eigene Umwandlung", style = MaterialTheme.typography.titleMedium)
             Text("Schwellwert: ${threshold.toInt()}")
             Slider(value = threshold, onValueChange = { threshold = it }, valueRange = 0f..255f)
             Text("Kontrast: ${"%.2f".format(contrast)}")
-            Slider(value = contrast, onValueChange = { contrast = it }, valueRange = 0.25f..2.5f)
+            Slider(value = contrast, onValueChange = { contrast = it }, valueRange = 0.4f..2.5f)
             Text("Helligkeit: ${brightness.toInt()}")
             Slider(value = brightness, onValueChange = { brightness = it }, valueRange = -100f..100f)
-            Text("Bildgröße: ${original!!.width} × ${original!!.height} Pixel", style = MaterialTheme.typography.bodySmall)
+        }
+
+        if (preview != null) {
+            Text("Live-Vorschau", style = MaterialTheme.typography.titleLarge)
+            Card(Modifier.fillMaxWidth()) {
+                Image(
+                    bitmap = preview!!.asImageBitmap(),
+                    contentDescription = "Vorschau der umgewandelten Grafik",
+                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 180.dp, maxHeight = 440.dp).padding(8.dp),
+                    contentScale = ContentScale.Fit
+                )
+            }
+            Text("Original: ${original!!.width} × ${original!!.height} Pixel")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { svgExporter.launch("vectorforge-grafik.svg") }) { Text("SVG exportieren") }
+                OutlinedButton(onClick = { pngExporter.launch("vectorforge-vorschau.png") }) { Text("PNG exportieren") }
+            }
+            Text("SVG enthält berechnete Vektorpfade – kein eingebettetes Foto.", style = MaterialTheme.typography.bodySmall)
         } else {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Noch kein Bild geladen", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
-                    Text("Unterstützt werden gängige Bildformate wie JPG, PNG und WebP.")
+                    Text("Wähle ein Foto, Logo oder eine Zeichnung. Danach kannst du eine der drei automatischen Umwandlungen oder deine eigenen Einstellungen verwenden.")
                 }
             }
         }
     }
 }
 
-private fun processPreview(
-    source: Bitmap,
-    threshold: Int,
-    contrast: Float,
-    brightness: Int,
-    mode: PreviewMode
-): Bitmap {
-    if (mode == PreviewMode.ORIGINAL && contrast == 1f && brightness == 0) return source
-    val width = source.width
-    val height = source.height
-    val input = IntArray(width * height)
-    source.getPixels(input, 0, width, 0, 0, width, height)
-    for (i in input.indices) {
-        val color = input[i]
-        val alpha = android.graphics.Color.alpha(color)
-        val r = android.graphics.Color.red(color).toFloat()
-        val g = android.graphics.Color.green(color).toFloat()
-        val b = android.graphics.Color.blue(color).toFloat()
-        var gray = 0.299f * r + 0.587f * g + 0.114f * b
-        gray = ((gray - 128f) * contrast + 128f + brightness).coerceIn(0f, 255f)
-        val out = when (mode) {
-            PreviewMode.ORIGINAL -> android.graphics.Color.rgb(
-                ((r - 128f) * contrast + 128f + brightness).toInt().coerceIn(0, 255),
-                ((g - 128f) * contrast + 128f + brightness).toInt().coerceIn(0, 255),
-                ((b - 128f) * contrast + 128f + brightness).toInt().coerceIn(0, 255)
-            )
-            PreviewMode.GRAYSCALE -> android.graphics.Color.rgb(gray.toInt(), gray.toInt(), gray.toInt())
-            PreviewMode.BLACK_WHITE -> if (gray >= threshold) android.graphics.Color.WHITE else android.graphics.Color.BLACK
-        }
-        input[i] = (out and 0x00ffffff) or (alpha shl 24)
+private var latestPreview: Bitmap? = null
+
+private fun calculateSample(width: Int, height: Int): Int {
+    var sample = 1
+    while (max(width / sample, height / sample) > 1600) sample *= 2
+    return sample
+}
+
+private fun convertBitmap(source: Bitmap, preset: ConversionPreset, threshold: Int, contrast: Float, brightness: Int): Bitmap {
+    val w = source.width
+    val h = source.height
+    val pixels = IntArray(w * h)
+    source.getPixels(pixels, 0, w, 0, 0, w, h)
+    val gray = IntArray(pixels.size)
+    for (i in pixels.indices) {
+        val c = pixels[i]
+        val value = (0.299f * android.graphics.Color.red(c) + 0.587f * android.graphics.Color.green(c) + 0.114f * android.graphics.Color.blue(c))
+        gray[i] = ((value - 128f) * contrast + 128f + brightness).toInt().coerceIn(0, 255)
     }
-    return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
-        setPixels(input, 0, width, 0, 0, width, height)
+    val output = IntArray(pixels.size)
+    when (preset) {
+        ConversionPreset.PHOTO -> {
+            val work = gray.map { it.toFloat() }.toFloatArray()
+            for (y in 0 until h) for (x in 0 until w) {
+                val i = y * w + x
+                val old = work[i].coerceIn(0f, 255f)
+                val next = if (old >= 128f) 255f else 0f
+                output[i] = if (next == 255f) android.graphics.Color.WHITE else android.graphics.Color.BLACK
+                val err = old - next
+                if (x + 1 < w) work[i + 1] += err * 7f / 16f
+                if (y + 1 < h) {
+                    if (x > 0) work[i + w - 1] += err * 3f / 16f
+                    work[i + w] += err * 5f / 16f
+                    if (x + 1 < w) work[i + w + 1] += err / 16f
+                }
+            }
+        }
+        ConversionPreset.DETAIL -> {
+            for (y in 0 until h) for (x in 0 until w) {
+                val left = gray[y * w + max(0, x - 1)]
+                val right = gray[y * w + min(w - 1, x + 1)]
+                val up = gray[max(0, y - 1) * w + x]
+                val down = gray[min(h - 1, y + 1) * w + x]
+                val edge = abs(right - left) + abs(down - up)
+                output[y * w + x] = if (edge >  seventyFive) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+            }
+        }
+        ConversionPreset.SILHOUETTE -> {
+            val sorted = gray.sorted()
+            val otsu = otsuThreshold(sorted, gray)
+            for (i in gray.indices) output[i] = if (gray[i] < otsu) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+        }
+        ConversionPreset.CUSTOM -> for (i in gray.indices) output[i] = if (gray[i] < threshold) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+    }
+    return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { setPixels(output, 0, w, 0, 0, w, h) }
+}
+
+private const val seventyFive = 75
+
+private fun otsuThreshold(sorted: List<Int>, values: IntArray): Int {
+    val hist = IntArray(256)
+    values.forEach { hist[it]++ }
+    val total = values.size.toDouble()
+    var sum = 0.0
+    for (i in 0..255) sum += i * hist[i]
+    var sumB = 0.0
+    var weightB = 0.0
+    var best = 128
+    var bestVariance = -1.0
+    for (t in 0..255) {
+        weightB += hist[t]
+        if (weightB == 0.0) continue
+        val weightF = total - weightB
+        if (weightF == 0.0) break
+        sumB += t * hist[t]
+        val meanB = sumB / weightB
+        val meanF = (sum - sumB) / weightF
+        val variance = weightB * weightF * (meanB - meanF) * (meanB - meanF)
+        if (variance > bestVariance) { bestVariance = variance; best = t }
+    }
+    return best
+}
+
+private fun exportSvg(uri: Uri, stream: java.io.OutputStream?, previewBitmap: Bitmap?, onDone: (String) -> Unit, onError: (String) -> Unit) {
+    try {
+        val bitmap = previewBitmap ?: throw IllegalStateException("Keine Vorschau vorhanden.")
+        val w = bitmap.width
+        val h = bitmap.height
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val active = BooleanArray(pixels.size) { android.graphics.Color.red(pixels[it]) < 128 }
+        val runs = HashMap<String, MutableList<Int>>()
+        for (y in 0 until h) {
+            var x = 0
+            while (x < w) {
+                if (!active[y * w + x]) { x++; continue }
+                val start = x
+                while (x < w && active[y * w + x]) x++
+                val key = "$start,${x - start}"
+                runs.getOrPut(key) { mutableListOf() }.add(y)
+            }
+        }
+        val body = StringBuilder()
+        for ((key, rows) in runs) {
+            val parts = key.split(",")
+            val x = parts[0].toInt()
+            val width = parts[1].toInt()
+            var yStart = rows.first()
+            var previous = yStart
+            for (index in 1..rows.size) {
+                val y = if (index < rows.size) rows[index] else Int.MIN_VALUE
+                if (y != previous + 1) {
+                    val height = previous - yStart + 1
+                    body.append("M$x $yStart h$width v$height h-$width z ")
+                    if (index < rows.size) yStart = y
+                }
+                previous = y
+            }
+        }
+        val svg = """<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="$w" height="$h" viewBox="0 0 $w $h">
+<path d="$body" fill="#000000" fill-rule="evenodd"/>
+</svg>"""
+        (stream ?: throw IllegalStateException("Datei konnte nicht angelegt werden.")).use { OutputStreamWriter(it, Charsets.UTF_8).use { writer -> writer.write(svg) } }
+        onDone("SVG erfolgreich exportiert (${runs.size} Vektor-Spaltenbereiche).")
+    } catch (e: Exception) {
+        stream?.close()
+        onError("SVG-Export fehlgeschlagen: ${e.localizedMessage ?: "Unbekannter Fehler"}")
     }
 }
