@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.OutputStreamWriter
 import kotlin.math.abs
@@ -64,6 +66,8 @@ fun EditorScreen() {
     var brightness by remember { mutableFloatStateOf(0f) }
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
+    var latestPreview by remember { mutableStateOf<Bitmap?>(null) }
+    val scope = rememberCoroutineScope()
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -84,16 +88,36 @@ fun EditorScreen() {
     }
 
     val svgExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/svg+xml")) { uri ->
-        if (uri != null) exportSvg(uri, context.contentResolver.openOutputStream(uri), previewBitmap = latestPreview, onDone = { status = it; error = null }, onError = { error = it })
+        if (uri != null) {
+            val bitmap = latestPreview
+            scope.launch {
+                try {
+                    val svg = withContext(Dispatchers.Default) { buildSvg(bitmap ?: throw IllegalStateException("Keine Vorschau vorhanden")) }
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { it.write(svg.toByteArray(Charsets.UTF_8)) }
+                            ?: throw IllegalStateException("Datei konnte nicht angelegt werden.")
+                    }
+                    status = "SVG erfolgreich gespeichert – echte Vektorpfade, kein eingebettetes Foto."
+                    error = null
+                } catch (e: Exception) { error = "SVG-Export fehlgeschlagen: ${e.localizedMessage ?: "Unbekannter Fehler"}" }
+            }
+        }
     }
     val pngExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
         if (uri != null) {
-            try {
-                val bitmap = latestPreview ?: throw IllegalStateException("Keine Vorschau vorhanden")
-                context.contentResolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                status = "PNG erfolgreich gespeichert."
-                error = null
-            } catch (e: Exception) { error = "PNG-Export fehlgeschlagen: ${e.localizedMessage}" }
+            val bitmap = latestPreview
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        (bitmap ?: throw IllegalStateException("Keine Vorschau vorhanden")).let { image ->
+                            context.contentResolver.openOutputStream(uri)?.use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                                ?: throw IllegalStateException("Datei konnte nicht angelegt werden.")
+                        }
+                    }
+                    status = "PNG erfolgreich gespeichert."
+                    error = null
+                } catch (e: Exception) { error = "PNG-Export fehlgeschlagen: ${e.localizedMessage ?: "Unbekannter Fehler"}" }
+            }
         }
     }
 
@@ -178,8 +202,6 @@ fun EditorScreen() {
     }
 }
 
-private var latestPreview: Bitmap? = null
-
 private fun calculateSample(width: Int, height: Int): Int {
     var sample = 1
     while (max(width / sample, height / sample) > 1000) sample *= 2
@@ -261,50 +283,42 @@ private fun otsuThreshold(sorted: List<Int>, values: IntArray): Int {
     return best
 }
 
-private fun exportSvg(uri: Uri, stream: java.io.OutputStream?, previewBitmap: Bitmap?, onDone: (String) -> Unit, onError: (String) -> Unit) {
-    try {
-        val bitmap = previewBitmap ?: throw IllegalStateException("Keine Vorschau vorhanden.")
-        val w = bitmap.width
-        val h = bitmap.height
-        val pixels = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-        val active = BooleanArray(pixels.size) { android.graphics.Color.red(pixels[it]) < 128 }
-        val runs = HashMap<String, MutableList<Int>>()
-        for (y in 0 until h) {
-            var x = 0
-            while (x < w) {
-                if (!active[y * w + x]) { x++; continue }
-                val start = x
-                while (x < w && active[y * w + x]) x++
-                val key = "$start,${x - start}"
-                runs.getOrPut(key) { mutableListOf() }.add(y)
-            }
+private fun buildSvg(bitmap: Bitmap): String {
+    val w = bitmap.width
+    val h = bitmap.height
+    val pixels = IntArray(w * h)
+    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+    val active = BooleanArray(pixels.size) { android.graphics.Color.red(pixels[it]) < 128 }
+    val runs = HashMap<String, MutableList<Int>>()
+    for (y in 0 until h) {
+        var x = 0
+        while (x < w) {
+            if (!active[y * w + x]) { x++; continue }
+            val start = x
+            while (x < w && active[y * w + x]) x++
+            val key = "$start,${x - start}"
+            runs.getOrPut(key) { mutableListOf() }.add(y)
         }
-        val body = StringBuilder()
-        for ((key, rows) in runs) {
-            val parts = key.split(",")
-            val x = parts[0].toInt()
-            val width = parts[1].toInt()
-            var yStart = rows.first()
-            var previous = yStart
-            for (index in 1..rows.size) {
-                val y = if (index < rows.size) rows[index] else Int.MIN_VALUE
-                if (y != previous + 1) {
-                    val height = previous - yStart + 1
-                    body.append("M$x $yStart h$width v$height h-$width z ")
-                    if (index < rows.size) yStart = y
-                }
-                previous = y
+    }
+    val body = StringBuilder()
+    for ((key, rows) in runs) {
+        val parts = key.split(",")
+        val x = parts[0].toInt()
+        val width = parts[1].toInt()
+        var yStart = rows.first()
+        var previous = yStart
+        for (index in 1..rows.size) {
+            val y = if (index < rows.size) rows[index] else Int.MIN_VALUE
+            if (y != previous + 1) {
+                val height = previous - yStart + 1
+                body.append("M$x $yStart h$width v$height h-${width} z ")
+                if (index < rows.size) yStart = y
             }
+            previous = y
         }
-        val svg = """<?xml version="1.0" encoding="UTF-8"?>
+    }
+    return """<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="$w" height="$h" viewBox="0 0 $w $h">
 <path d="$body" fill="#000000" fill-rule="evenodd"/>
 </svg>"""
-        (stream ?: throw IllegalStateException("Datei konnte nicht angelegt werden.")).use { OutputStreamWriter(it, Charsets.UTF_8).use { writer -> writer.write(svg) } }
-        onDone("SVG erfolgreich exportiert (${runs.size} Vektor-Spaltenbereiche).")
-    } catch (e: Exception) {
-        stream?.close()
-        onError("SVG-Export fehlgeschlagen: ${e.localizedMessage ?: "Unbekannter Fehler"}")
-    }
 }
