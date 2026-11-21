@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -88,7 +89,7 @@ fun EditorScreen() {
     val pngExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
         if (uri != null) {
             try {
-                val bitmap = latestPreview ?: error("Keine Vorschau vorhanden")
+                val bitmap = latestPreview ?: throw IllegalStateException("Keine Vorschau vorhanden")
                 context.contentResolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 status = "PNG erfolgreich gespeichert."
                 error = null
@@ -181,7 +182,7 @@ private var latestPreview: Bitmap? = null
 
 private fun calculateSample(width: Int, height: Int): Int {
     var sample = 1
-    while (max(width / sample, height / sample) > 1600) sample *= 2
+    while (max(width / sample, height / sample) > 1000) sample *= 2
     return sample
 }
 
