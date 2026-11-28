@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -38,10 +38,28 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle --no-daemon assembleDebug
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: vectorforge-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
+      - name: Publish APK as GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          TAG="vectorforge-android-build-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" "$APK#VectorForge Android APK" \
+            --title "VectorForge Android Build ${GITHUB_RUN_NUMBER}" \
+            --notes "Automatischer Android-Testbuild aus Branch ${GITHUB_REF_NAME}. Commit: ${GITHUB_SHA}" \
+            --prerelease \
+            --target "${GITHUB_SHA}" \
+            --latest=false
+
+      - name: Keep only the 3 latest VectorForge test releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mapfile -t OLD_TAGS < <(
+            gh release list --limit 100 --json tagName \
+              --jq '.[].tagName' | grep '^vectorforge-android-build-' | tail -n +4
+          )
+          for tag in "${OLD_TAGS[@]}"; do
+            gh release delete "$tag" --yes --cleanup-tag
+          done
