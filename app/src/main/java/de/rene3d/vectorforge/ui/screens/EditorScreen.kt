@@ -48,6 +48,9 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import de.rene3d.vectorforge.engine.VectorEngine
+import de.rene3d.vectorforge.data.ProjectStore
+import android.graphics.pdf.PdfDocument
+import android.graphics.RectF
 
 private enum class ConversionPreset(val title: String, val description: String) {
     PHOTO("Foto optimieren", "Feine Tonwerte mit Floyd-Steinberg-Dithering"),
@@ -64,6 +67,8 @@ fun EditorScreen() {
     var threshold by remember { mutableFloatStateOf(128f) }
     var contrast by remember { mutableFloatStateOf(1.15f) }
     var brightness by remember { mutableFloatStateOf(0f) }
+    var minArea by remember { mutableFloatStateOf(1f) }
+    var simplify by remember { mutableFloatStateOf(0f) }
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     var latestPreview by remember { mutableStateOf<Bitmap?>(null) }
@@ -92,7 +97,7 @@ fun EditorScreen() {
             val bitmap = latestPreview
             scope.launch {
                 try {
-                    val svg = withContext(Dispatchers.Default) { VectorEngine.svg(bitmap ?: throw IllegalStateException("Keine Vorschau vorhanden")) }
+                    val svg = withContext(Dispatchers.Default) { VectorEngine.svg(bitmap ?: throw IllegalStateException("Keine Vorschau vorhanden"), minArea.toInt(), simplify.toDouble()) }
                     withContext(Dispatchers.IO) {
                         context.contentResolver.openOutputStream(uri)?.use { it.write(svg.toByteArray(Charsets.UTF_8)) }
                             ?: throw IllegalStateException("Datei konnte nicht angelegt werden.")
@@ -108,7 +113,7 @@ fun EditorScreen() {
             val bitmap = latestPreview
             scope.launch {
                 try {
-                    val dxf = withContext(Dispatchers.Default) { VectorEngine.dxf(bitmap ?: throw IllegalStateException("Keine Vorschau vorhanden")) }
+                    val dxf = withContext(Dispatchers.Default) { VectorEngine.dxf(bitmap ?: throw IllegalStateException("Keine Vorschau vorhanden"), minArea.toInt(), simplify.toDouble()) }
                     withContext(Dispatchers.IO) {
                         context.contentResolver.openOutputStream(uri)?.use { it.write(dxf.toByteArray(Charsets.UTF_8)) }
                             ?: throw IllegalStateException("Datei konnte nicht angelegt werden.")
@@ -138,6 +143,43 @@ fun EditorScreen() {
         }
     }
 
+    val jpgExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val image = latestPreview ?: throw IllegalStateException("Keine Vorschau vorhanden")
+                    context.contentResolver.openOutputStream(uri)?.use { image.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+                        ?: throw IllegalStateException("Datei konnte nicht angelegt werden.")
+                }
+                status = "JPG erfolgreich gespeichert."
+                error = null
+            } catch (e: Exception) { error = "JPG-Export fehlgeschlagen: \${e.localizedMessage ?: "Unbekannt"}" }
+        }
+    }
+
+    val pdfExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val image = latestPreview ?: throw IllegalStateException("Keine Vorschau vorhanden")
+                    val document = PdfDocument()
+                    try {
+                        val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
+                        val scale = minOf(555f / image.width, 802f / image.height)
+                        val width = image.width * scale
+                        val height = image.height * scale
+                        page.canvas.drawBitmap(image, null, RectF((595f - width) / 2f, (842f - height) / 2f, (595f + width) / 2f, (842f + height) / 2f), Paint(Paint.ANTI_ALIAS_FLAG))
+                        document.finishPage(page)
+                        context.contentResolver.openOutputStream(uri)?.use { document.writeTo(it) }
+                            ?: throw IllegalStateException("Datei konnte nicht angelegt werden.")
+                    } finally { document.close() }
+                }
+                status = "PDF erfolgreich gespeichert."
+                error = null
+            } catch (e: Exception) { error = "PDF-Export fehlgeschlagen: \${e.localizedMessage ?: "Unbekannt"}" }
+        }
+    }
+
     val preview by produceState<Bitmap?>(initialValue = null, original, threshold, contrast, brightness, preset) {
         value = if (original == null) null else withContext(Dispatchers.Default) {
             convertBitmap(original!!, preset, threshold.toInt(), contrast, brightness.toInt())
@@ -161,6 +203,8 @@ fun EditorScreen() {
                 brightness = 0f
                 error = null
                 status = null
+                minArea = 1f
+                simplify = 0f
             }) { Text("Zurücksetzen") }
         }
         if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error)
@@ -201,11 +245,29 @@ fun EditorScreen() {
                     contentScale = ContentScale.Fit
                 )
             }
-            Text("Original: ${original!!.width} × ${original!!.height} Pixel")
+            Text("Original: \${original!!.width} × \${original!!.height} Pixel")
+            Text("Kleine Details entfernen: \${minArea.toInt()} Pixel Fläche")
+            Slider(value = minArea, onValueChange = { minArea = it }, valueRange = 1f..100f)
+            Text("Pfad vereinfachen: \${"%.1f".format(simplify)} px")
+            Slider(value = simplify, onValueChange = { simplify = it }, valueRange = 0f..4f)
+            OutlinedButton(onClick = {
+                scope.launch {
+                    try {
+                        val image = latestPreview ?: throw IllegalStateException("Keine Vorschau vorhanden")
+                        withContext(Dispatchers.IO) { ProjectStore.save(context, image) }
+                        status = "Projekt lokal gespeichert."
+                        error = null
+                    } catch (e: Exception) { error = "Speichern fehlgeschlagen: \${e.localizedMessage ?: "Unbekannt"}" }
+                }
+            }) { Text("Projekt speichern") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { svgExporter.launch("vectorforge-grafik.svg") }) { Text("SVG exportieren") }
                 OutlinedButton(onClick = { dxfExporter.launch("vectorforge-grafik.dxf") }) { Text("DXF exportieren") }
                 OutlinedButton(onClick = { pngExporter.launch("vectorforge-vorschau.png") }) { Text("PNG exportieren") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { jpgExporter.launch("vectorforge-vorschau.jpg") }) { Text("JPG exportieren") }
+                OutlinedButton(onClick = { pdfExporter.launch("vectorforge-vorschau.pdf") }) { Text("PDF exportieren") }
             }
             Text("SVG enthält berechnete Vektorpfade – kein eingebettetes Foto.", style = MaterialTheme.typography.bodySmall)
         } else {
