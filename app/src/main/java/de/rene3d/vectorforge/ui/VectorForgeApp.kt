@@ -14,6 +14,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -69,8 +71,8 @@ fun VectorForgeApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit) {
                     onOpenProjects = { navController.navigate("projects") }
                 )
             }
-            composable("editor") { EditorScreen() }
-            composable("projects") { ProjectsScreen() }
+            composable("editor?projectId={projectId}", arguments = listOf(navArgument("projectId") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry -> EditorScreen(projectId = entry.arguments?.getString("projectId")) }
+            composable("projects") { ProjectsScreen(onOpenProject = { id -> navController.navigate("editor?projectId=$id") }) }
             composable("settings") { SettingsScreen(themeMode, onThemeChange) }
         }
     }
