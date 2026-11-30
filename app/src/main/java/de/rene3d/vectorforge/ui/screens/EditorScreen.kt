@@ -47,6 +47,7 @@ import java.io.OutputStreamWriter
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import de.rene3d.vectorforge.engine.VectorEngine
 
 private enum class ConversionPreset(val title: String, val description: String) {
     PHOTO("Foto optimieren", "Feine Tonwerte mit Floyd-Steinberg-Dithering"),
@@ -91,7 +92,7 @@ fun EditorScreen() {
             val bitmap = latestPreview
             scope.launch {
                 try {
-                    val svg = withContext(Dispatchers.Default) { buildSvg(bitmap ?: throw IllegalStateException("Keine Vorschau vorhanden")) }
+                    val svg = withContext(Dispatchers.Default) { VectorEngine.svg(bitmap ?: throw IllegalStateException("Keine Vorschau vorhanden")) }
                     withContext(Dispatchers.IO) {
                         context.contentResolver.openOutputStream(uri)?.use { it.write(svg.toByteArray(Charsets.UTF_8)) }
                             ?: throw IllegalStateException("Datei konnte nicht angelegt werden.")
@@ -102,6 +103,23 @@ fun EditorScreen() {
             }
         }
     }
+    val dxfExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/dxf")) { uri ->
+        if (uri != null) {
+            val bitmap = latestPreview
+            scope.launch {
+                try {
+                    val dxf = withContext(Dispatchers.Default) { VectorEngine.dxf(bitmap ?: throw IllegalStateException("Keine Vorschau vorhanden")) }
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { it.write(dxf.toByteArray(Charsets.UTF_8)) }
+                            ?: throw IllegalStateException("Datei konnte nicht angelegt werden.")
+                    }
+                    status = "DXF erfolgreich gespeichert – geschlossene Konturpolylinien."
+                    error = null
+                } catch (e: Exception) { error = "DXF-Export fehlgeschlagen: ${e.localizedMessage ?: "Unbekannter Fehler"}" }
+            }
+        }
+    }
+
     val pngExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
         if (uri != null) {
             val bitmap = latestPreview
@@ -186,6 +204,7 @@ fun EditorScreen() {
             Text("Original: ${original!!.width} × ${original!!.height} Pixel")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { svgExporter.launch("vectorforge-grafik.svg") }) { Text("SVG exportieren") }
+                OutlinedButton(onClick = { dxfExporter.launch("vectorforge-grafik.dxf") }) { Text("DXF exportieren") }
                 OutlinedButton(onClick = { pngExporter.launch("vectorforge-vorschau.png") }) { Text("PNG exportieren") }
             }
             Text("SVG enthält berechnete Vektorpfade – kein eingebettetes Foto.", style = MaterialTheme.typography.bodySmall)
