@@ -35,7 +35,7 @@ fun ProjectsScreen() {
     var selected by remember { mutableStateOf<SavedProject?>(null) }
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Meine Projekte", style = MaterialTheme.typography.headlineMedium)
-        Text("\${projects.size} lokal gespeicherte Projekte")
+        Text("${projects.size} lokal gespeicherte Projekte")
         OutlinedButton(onClick = { projects = ProjectStore.list(context) }) { Text("Aktualisieren") }
         if (projects.isEmpty()) {
             Card(Modifier.fillMaxWidth()) {
@@ -50,7 +50,7 @@ fun ProjectsScreen() {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(project.name, style = MaterialTheme.typography.titleMedium)
-                            Text("\${project.width} × \${project.height} Pixel")
+                            Text("${project.width} × ${project.height} Pixel")
                             Text(SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.GERMANY).format(Date(project.createdAt)),
                                 style = MaterialTheme.typography.bodySmall)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -70,7 +70,7 @@ fun ProjectsScreen() {
         AlertDialog(
             onDismissRequest = { selected = null },
             title = { Text(project.name) },
-            text = { Text("Bilddatei: \${project.imageFile.name}\nAuflösung: \${project.width} × \${project.height} Pixel\nSpeicherort: interner App-Speicher") },
+            text = { Text("Bilddatei: ${project.imageFile.name}\nAuflösung: ${project.width} × ${project.height} Pixel\nSpeicherort: interner App-Speicher") },
             confirmButton = { TextButton(onClick = { selected = null }) { Text("Schließen") } }
         )
     }

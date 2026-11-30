@@ -153,7 +153,7 @@ fun EditorScreen() {
                 }
                 status = "JPG erfolgreich gespeichert."
                 error = null
-            } catch (e: Exception) { error = "JPG-Export fehlgeschlagen: \${e.localizedMessage ?: "Unbekannt"}" }
+            } catch (e: Exception) { error = "JPG-Export fehlgeschlagen: ${e.localizedMessage ?: "Unbekannt"}" }
         }
     }
 
@@ -176,7 +176,7 @@ fun EditorScreen() {
                 }
                 status = "PDF erfolgreich gespeichert."
                 error = null
-            } catch (e: Exception) { error = "PDF-Export fehlgeschlagen: \${e.localizedMessage ?: "Unbekannt"}" }
+            } catch (e: Exception) { error = "PDF-Export fehlgeschlagen: ${e.localizedMessage ?: "Unbekannt"}" }
         }
     }
 
@@ -245,10 +245,10 @@ fun EditorScreen() {
                     contentScale = ContentScale.Fit
                 )
             }
-            Text("Original: \${original!!.width} × \${original!!.height} Pixel")
-            Text("Kleine Details entfernen: \${minArea.toInt()} Pixel Fläche")
+            Text("Original: ${original!!.width} × ${original!!.height} Pixel")
+            Text("Kleine Details entfernen: ${minArea.toInt()} Pixel Fläche")
             Slider(value = minArea, onValueChange = { minArea = it }, valueRange = 1f..100f)
-            Text("Pfad vereinfachen: \${"%.1f".format(simplify)} px")
+            Text("Pfad vereinfachen: ${"%.1f".format(simplify)} px")
             Slider(value = simplify, onValueChange = { simplify = it }, valueRange = 0f..4f)
             OutlinedButton(onClick = {
                 scope.launch {
@@ -257,7 +257,7 @@ fun EditorScreen() {
                         withContext(Dispatchers.IO) { ProjectStore.save(context, image) }
                         status = "Projekt lokal gespeichert."
                         error = null
-                    } catch (e: Exception) { error = "Speichern fehlgeschlagen: \${e.localizedMessage ?: "Unbekannt"}" }
+                    } catch (e: Exception) { error = "Speichern fehlgeschlagen: ${e.localizedMessage ?: "Unbekannt"}" }
                 }
             }) { Text("Projekt speichern") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
