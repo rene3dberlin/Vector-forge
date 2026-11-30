@@ -27,6 +27,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -60,7 +61,7 @@ private enum class ConversionPreset(val title: String, val description: String) 
 }
 
 @Composable
-fun EditorScreen() {
+fun EditorScreen(projectId: String? = null) {
     val context = LocalContext.current
     var original by remember { mutableStateOf<Bitmap?>(null) }
     var preset by remember { mutableStateOf(ConversionPreset.PHOTO) }
@@ -73,6 +74,27 @@ fun EditorScreen() {
     var status by remember { mutableStateOf<String?>(null) }
     var latestPreview by remember { mutableStateOf<Bitmap?>(null) }
     val scope = rememberCoroutineScope()
+    var activeProjectId by remember(projectId) { mutableStateOf(projectId) }
+
+    LaunchedEffect(projectId) {
+        if (!projectId.isNullOrBlank()) {
+            val saved = withContext(Dispatchers.IO) { ProjectStore.list(context).firstOrNull { it.id == projectId } }
+            if (saved != null) {
+                val source = withContext(Dispatchers.IO) { ProjectStore.loadOriginal(saved) }
+                if (source != null) {
+                    original = source
+                    preset = runCatching { ConversionPreset.valueOf(saved.preset) }.getOrDefault(ConversionPreset.PHOTO)
+                    threshold = saved.threshold
+                    contrast = saved.contrast
+                    brightness = saved.brightness
+                    minArea = saved.minArea
+                    simplify = saved.simplify
+                    status = "Projekt geladen – du kannst es weiterbearbeiten."
+                    error = null
+                } else error = "Das gespeicherte Originalbild konnte nicht geladen werden."
+            } else error = "Das Projekt wurde nicht gefunden."
+        }
+    }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -253,9 +275,13 @@ fun EditorScreen() {
             OutlinedButton(onClick = {
                 scope.launch {
                     try {
+                        val source = original ?: throw IllegalStateException("Kein Originalbild vorhanden")
                         val image = latestPreview ?: throw IllegalStateException("Keine Vorschau vorhanden")
-                        withContext(Dispatchers.IO) { ProjectStore.save(context, image) }
-                        status = "Projekt lokal gespeichert."
+                        val saved = withContext(Dispatchers.IO) {
+                            ProjectStore.save(context, source, image, preset.name, threshold, contrast, brightness, minArea, simplify, activeProjectId)
+                        }
+                        activeProjectId = saved.id
+                        status = "Projekt mit Originalbild und Einstellungen gespeichert."
                         error = null
                     } catch (e: Exception) { error = "Speichern fehlgeschlagen: ${e.localizedMessage ?: "Unbekannt"}" }
                 }
