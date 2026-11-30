@@ -26,7 +26,7 @@ object VectorEngine {
     fun dxf(bitmap: Bitmap, minAreaPixels: Int = 1): String {
         val shapes = contours(bitmap, minAreaPixels)
         return buildString {
-            append("0\nSECTION\n2\nHEADER\n9\n$").append("INSUNITS\n70\n4\n0\nENDSEC\n")
+            append("0\\nSECTION\\n2\\nHEADER\\n9\\n").append(36).append("INSUNITS\\n70\\n4\\n0\\nENDSEC\\n")
             append("0\nSECTION\n2\nENTITIES\n")
             shapes.filter { it.size >= 3 }.forEach { points ->
                 append("0\nLWPOLYLINE\n8\nVECTORFORGE\n90\n").append(points.size).append("\n70\n1\n")
