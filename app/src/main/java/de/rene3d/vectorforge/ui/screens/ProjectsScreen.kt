@@ -29,7 +29,7 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun ProjectsScreen() {
+fun ProjectsScreen(onOpenProject: (String) -> Unit) {
     val context = LocalContext.current
     var projects by remember { mutableStateOf(ProjectStore.list(context)) }
     var selected by remember { mutableStateOf<SavedProject?>(null) }
@@ -53,8 +53,10 @@ fun ProjectsScreen() {
                             Text("${project.width} × ${project.height} Pixel")
                             Text(SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.GERMANY).format(Date(project.createdAt)),
                                 style = MaterialTheme.typography.bodySmall)
+                            Text("Originalbild und Bearbeitungseinstellungen gespeichert.", style = MaterialTheme.typography.bodySmall)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { selected = project }) { Text("Details") }
+                                OutlinedButton(onClick = { onOpenProject(project.id) }) { Text("Öffnen & bearbeiten") }
+                                TextButton(onClick = { selected = project }) { Text("Details") }
                                 TextButton(onClick = {
                                     ProjectStore.delete(context, project)
                                     projects = ProjectStore.list(context)
@@ -67,11 +69,8 @@ fun ProjectsScreen() {
         }
     }
     selected?.let { project ->
-        AlertDialog(
-            onDismissRequest = { selected = null },
-            title = { Text(project.name) },
-            text = { Text("Bilddatei: ${project.imageFile.name}\nAuflösung: ${project.width} × ${project.height} Pixel\nSpeicherort: interner App-Speicher") },
-            confirmButton = { TextButton(onClick = { selected = null }) { Text("Schließen") } }
-        )
+        AlertDialog(onDismissRequest = { selected = null }, title = { Text(project.name) },
+            text = { Text("Original: ${project.originalFile.name}\nVorschau: ${project.imageFile.name}\nAuflösung: ${project.width} × ${project.height} Pixel\nUmwandlung: ${project.preset}\nSpeicherort: interner App-Speicher") },
+            confirmButton = { TextButton(onClick = { selected = null }) { Text("Schließen") } })
     }
 }
