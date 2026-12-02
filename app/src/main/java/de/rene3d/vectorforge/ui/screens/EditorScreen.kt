@@ -21,7 +21,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -54,9 +55,13 @@ import android.graphics.pdf.PdfDocument
 import android.graphics.RectF
 
 private enum class ConversionPreset(val title: String, val description: String) {
-    PHOTO("Foto optimieren", "Feine Tonwerte mit Floyd-Steinberg-Dithering"),
-    DETAIL("Konturen & Details", "Kanten und Linien für Gravur und Zeichnungen"),
+    PHOTO("Foto optimieren", "Schwarz-Weiß mit Floyd-Steinberg-Dithering"),
+    DETAIL("Zeichnung & Details", "Kanten und feine Linien aus Fotos oder Skizzen"),
     SILHOUETTE("Silhouette", "Klare, geschlossene Schwarz-Weiß-Flächen"),
+    CNC_3D("CNC / 3D-Druck", "Geschlossene Flächen mit einstellbarem Schwellwert – für Fräsen, Relief und 3D"),
+    PLOTTER("Plotter-Silhouette", "Bereinigte, zusammenhängende Flächen für Folien- und Schneideplotter"),
+    OUTLINE("Nur Umrandung", "Kantenansicht statt ausgefüllter Flächen"),
+    STENCIL("Schablone", "Kontrastreiche Flächen für Schablonen und Masken"),
     CUSTOM("Eigene Einstellungen", "Schwellwert, Kontrast und Helligkeit selbst festlegen")
 }
 
@@ -65,6 +70,7 @@ fun EditorScreen(projectId: String? = null) {
     val context = LocalContext.current
     var original by remember { mutableStateOf<Bitmap?>(null) }
     var preset by remember { mutableStateOf(ConversionPreset.PHOTO) }
+    var presetMenuExpanded by remember { mutableStateOf(false) }
     var threshold by remember { mutableFloatStateOf(128f) }
     var contrast by remember { mutableFloatStateOf(1.15f) }
     var brightness by remember { mutableFloatStateOf(0f) }
@@ -233,21 +239,34 @@ fun EditorScreen(projectId: String? = null) {
         if (status != null) Text(status!!, color = MaterialTheme.colorScheme.primary)
 
         Text("Wie soll umgewandelt werden?", style = MaterialTheme.typography.titleLarge)
-        ConversionPreset.values().forEach { option ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(Modifier.weight(1f)) {
-                            Text(option.title, style = MaterialTheme.typography.titleMedium)
-                            Text(option.description, style = MaterialTheme.typography.bodySmall)
+        Column {
+            OutlinedButton(onClick = { presetMenuExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Vorlage: " + preset.title + "  ▾")
+            }
+            DropdownMenu(
+                expanded = presetMenuExpanded,
+                onDismissRequest = { presetMenuExpanded = false },
+                modifier = Modifier.fillMaxWidth(0.92f)
+            ) {
+                ConversionPreset.values().forEach { option ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(option.title, style = MaterialTheme.typography.titleMedium)
+                                Text(option.description, style = MaterialTheme.typography.bodySmall)
+                            }
+                        },
+                        onClick = {
+                            preset = option
+                            presetMenuExpanded = false
                         }
-                        FilterChip(selected = preset == option, onClick = { preset = option }, label = { Text(if (preset == option) "Aktiv" else "Wählen") })
-                    }
+                    )
                 }
             }
+            Text(preset.description, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
         }
 
-        if (preset == ConversionPreset.CUSTOM) {
+        if (preset == ConversionPreset.CUSTOM || preset == ConversionPreset.CNC_3D) {
             Text("Eigene Umwandlung", style = MaterialTheme.typography.titleMedium)
             Text("Schwellwert: ${threshold.toInt()}")
             Slider(value = threshold, onValueChange = { threshold = it }, valueRange = 0f..255f)
@@ -301,7 +320,7 @@ fun EditorScreen(projectId: String? = null) {
                 Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Noch kein Bild geladen", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
-                    Text("Wähle ein Foto, Logo oder eine Zeichnung. Danach kannst du eine der drei automatischen Umwandlungen oder deine eigenen Einstellungen verwenden.")
+                    Text("Wähle ein Foto, Logo oder eine Zeichnung und anschließend eine der acht Vorlagen – von CNC/3D und Plotter bis zur reinen Umrandung.")
                 }
             }
         }
@@ -353,19 +372,44 @@ private fun convertBitmap(source: Bitmap, preset: ConversionPreset, threshold: I
                 output[y * w + x] = if (edge >  seventyFive) android.graphics.Color.BLACK else android.graphics.Color.WHITE
             }
         }
-        ConversionPreset.SILHOUETTE -> {
-            val sorted = gray.sorted()
-            val otsu = otsuThreshold(sorted, gray)
+        ConversionPreset.SILHOUETTE, ConversionPreset.STENCIL -> {
+            val otsu = otsuThreshold(gray)
             for (i in gray.indices) output[i] = if (gray[i] < otsu) android.graphics.Color.BLACK else android.graphics.Color.WHITE
         }
-        ConversionPreset.CUSTOM -> for (i in gray.indices) output[i] = if (gray[i] < threshold) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+        ConversionPreset.CNC_3D, ConversionPreset.CUSTOM -> {
+            for (i in gray.indices) output[i] = if (gray[i] < threshold) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+        }
+        ConversionPreset.PLOTTER -> {
+            val otsu = otsuThreshold(gray)
+            val mask = BooleanArray(gray.size) { gray[it] < otsu }
+            for (y in 0 until h) for (x in 0 until w) {
+                var black = 0
+                for (dy in -1..1) for (dx in -1..1) {
+                    val nx = x + dx; val ny = y + dy
+                    if (nx in 0 until w && ny in 0 until h && mask[ny * w + nx]) black++
+                }
+                output[y * w + x] = if (black >= 5) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+            }
+        }
+        ConversionPreset.OUTLINE -> {
+            val otsu = otsuThreshold(gray)
+            val mask = BooleanArray(gray.size) { gray[it] < otsu }
+            for (y in 0 until h) for (x in 0 until w) {
+                val current = mask[y * w + x]
+                val boundary = (x > 0 && mask[y * w + x - 1] != current) ||
+                    (x + 1 < w && mask[y * w + x + 1] != current) ||
+                    (y > 0 && mask[(y - 1) * w + x] != current) ||
+                    (y + 1 < h && mask[(y + 1) * w + x] != current)
+                output[y * w + x] = if (boundary) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+            }
+        }
     }
     return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { setPixels(output, 0, w, 0, 0, w, h) }
 }
 
 private const val seventyFive = 75
 
-private fun otsuThreshold(sorted: List<Int>, values: IntArray): Int {
+private fun otsuThreshold(values: IntArray): Int {
     val hist = IntArray(256)
     values.forEach { hist[it]++ }
     val total = values.size.toDouble()
