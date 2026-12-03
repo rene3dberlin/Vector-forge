@@ -2,14 +2,18 @@ package de.rene3d.vectorforge.engine
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Raster-to-vector conversion for binary artwork.
  *
- * Contours follow pixel boundaries (rather than tracing pixel centres), which keeps
- * exported paths closed and gives DXF/CNC consumers predictable geometry.
+ * Contours follow pixel boundaries. SVG output converts simplified contours into
+ * cubic Bezier segments while preserving detected corners. DXF remains closed
+ * polyline geometry so existing CAD/CAM workflows stay compatible.
  */
 object VectorEngine {
     data class Point(val x: Int, val y: Int)
@@ -22,41 +26,53 @@ object VectorEngine {
 
     private data class Edge(val from: Point, val to: Point, val direction: Int)
 
-    fun svg(bitmap: Bitmap, minAreaPixels: Int = 1, simplifyTolerance: Double = 0.0): String {
+    /**
+     * Exports real vector paths. A small baseline simplification removes pixel
+     * stair-stepping; the requested tolerance can simplify more aggressively.
+     * curveSmoothness is clamped to 0..1 and defaults to a conservative value.
+     */
+    fun svg(
+        bitmap: Bitmap,
+        minAreaPixels: Int = 1,
+        simplifyTolerance: Double = 0.0,
+        curveSmoothness: Double = 0.82
+    ): String {
+        val smoothness = curveSmoothness.coerceIn(0.0, 1.0)
+        val tolerance = max(0.75, simplifyTolerance.coerceAtLeast(0.0))
         val pathData = contours(bitmap, minAreaPixels).mapNotNull { raw ->
-            val points = if (simplifyTolerance > 0.0) simplifyClosed(raw, simplifyTolerance) else raw
-            if (points.size < 3) null else buildString {
-                append("M ").append(points[0].x).append(" ").append(points[0].y)
-                points.drop(1).forEach { append(" L ").append(it.x).append(" ").append(it.y) }
-                append(" Z")
-            }
+            val points = simplifyClosed(raw, tolerance)
+            if (points.size < 3) null else toBezierPath(points, smoothness)
         }.joinToString(" ")
 
         return buildString {
-            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\\n")
             append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"").append(bitmap.width)
                 .append("\" height=\"").append(bitmap.height).append("\" viewBox=\"0 0 ")
-                .append(bitmap.width).append(" ").append(bitmap.height).append("\">\n")
+                .append(bitmap.width).append(" ").append(bitmap.height).append("\">\\n")
             append("<path d=\"").append(pathData)
                 .append("\" fill=\"#000000\" fill-rule=\"evenodd\" clip-rule=\"evenodd\" ")
-                .append("stroke=\"none\" shape-rendering=\"geometricPrecision\"/>\n</svg>")
+                .append("stroke=\"none\" shape-rendering=\"geometricPrecision\"/>\\n</svg>")
         }
     }
 
+    /**
+     * DXF uses straight closed polylines. Bezier SVG smoothing is intentionally
+     * not applied here because DXF consumers need explicit CAM-friendly vertices.
+     */
     fun dxf(bitmap: Bitmap, minAreaPixels: Int = 1, simplifyTolerance: Double = 0.0): String {
         val shapes = contours(bitmap, minAreaPixels).map {
             if (simplifyTolerance > 0.0) simplifyClosed(it, simplifyTolerance) else it
         }
         return buildString {
-            append("0\nSECTION\n2\nHEADER\n9\n\$INSUNITS\n70\n4\n0\nENDSEC\n")
-            append("0\nSECTION\n2\nENTITIES\n")
+            append("0\\nSECTION\\n2\\nHEADER\\n9\\n\\$INSUNITS\\n70\\n4\\n0\\nENDSEC\\n")
+            append("0\\nSECTION\\n2\\nENTITIES\\n")
             shapes.filter { it.size >= 3 }.forEach { points ->
-                append("0\nLWPOLYLINE\n8\nVECTORFORGE\n90\n").append(points.size).append("\n70\n1\n")
+                append("0\\nLWPOLYLINE\\n8\\nVECTORFORGE\\n90\\n").append(points.size).append("\\n70\\n1\\n")
                 points.forEach { point ->
-                    append("10\n").append(point.x).append("\n20\n").append(bitmap.height - point.y).append("\n")
+                    append("10\\n").append(point.x).append("\\n20\\n").append(bitmap.height - point.y).append("\\n")
                 }
             }
-            append("0\nENDSEC\n0\nEOF\n")
+            append("0\\nENDSEC\\n0\\nEOF\\n")
         }
     }
 
@@ -68,9 +84,6 @@ object VectorEngine {
 
         val pixels = IntArray(width * height)
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-
-        // Use perceived luminance and ignore transparent pixels. Red-only thresholding
-        // incorrectly classified saturated red/blue artwork and transparent PNG edges.
         val mask = BooleanArray(pixels.size) { index ->
             val color = pixels[index]
             Color.alpha(color) > 16 && luminance(color) < 128
@@ -105,7 +118,7 @@ object VectorEngine {
             var guard = 0
             var closed = false
 
-            while (!used[current] && guard++ <= edges.size) {
+            while (!used[current] && guard++ < edges.size + 1) {
                 val edge = edges[current]
                 used[current] = true
                 contour += edge.from
@@ -116,9 +129,6 @@ object VectorEngine {
 
                 val candidates = outgoing[edge.to].orEmpty().filterNot { used[it] }
                 if (candidates.isEmpty()) break
-
-                // At diagonal contacts multiple edges may share a vertex. Prefer the
-                // tightest right-hand boundary so separate regions do not get spliced.
                 current = candidates.minByOrNull { candidate ->
                     when ((edges[candidate].direction - edge.direction + 4) % 4) {
                         1 -> 0
@@ -148,18 +158,97 @@ object VectorEngine {
             ContourInfo(points, area(points), perimeter, signedArea(points) < 0.0)
         }
 
-    /** Closed Douglas-Peucker simplification; keeps the original contour if it degenerates. */
+    /**
+     * Closed Douglas-Peucker simplification. The contour is split at a farthest
+     * point to avoid treating the closed path's duplicated start/end as a line.
+     */
     fun simplifyClosed(points: List<Point>, tolerance: Double): List<Point> {
         if (points.size <= 4 || tolerance <= 0.0) return points
         val pivot = points.indices.maxByOrNull { index ->
-            val point = points[index]
-            hypot((point.x - points[0].x).toDouble(), (point.y - points[0].y).toDouble())
+            hypot(
+                (points[index].x - points[0].x).toDouble(),
+                (points[index].y - points[0].y).toDouble()
+            )
         } ?: return points
 
         val firstHalf = simplifyOpen(points.subList(0, pivot + 1), tolerance)
         val secondHalf = simplifyOpen(points.subList(pivot, points.size) + points[0], tolerance)
         val joined = firstHalf.dropLast(1) + secondHalf.dropLast(1)
         return if (joined.size >= 3 && area(joined) > 0.0) joined else points
+    }
+
+    /**
+     * Builds one cubic segment per edge. Tangents are estimated from neighboring
+     * vertices; at detected corners they are constrained to the edge direction,
+     * preventing rounded-off logo corners and pointed letter features.
+     */
+    private fun toBezierPath(points: List<Point>, smoothness: Double): String {
+        if (points.size < 3) return ""
+        if (smoothness <= 0.001 || points.size < 5) return toLinePath(points)
+
+        val count = points.size
+        val corners = BooleanArray(count) { index -> isCorner(points, index) }
+        return buildString {
+            append("M ").append(points[0].x).append(" ").append(points[0].y)
+            for (index in 0 until count) {
+                val nextIndex = (index + 1) % count
+                val previous = points[(index - 1 + count) % count]
+                val start = points[index]
+                val end = points[nextIndex]
+                val after = points[(nextIndex + 1) % count]
+                val dx = (end.x - start.x).toDouble()
+                val dy = (end.y - start.y).toDouble()
+
+                val startTangent = if (corners[index]) {
+                    Pair(dx / 3.0, dy / 3.0)
+                } else {
+                    Pair((end.x - previous.x) * smoothness / 6.0, (end.y - previous.y) * smoothness / 6.0)
+                }
+                val endTangent = if (corners[nextIndex]) {
+                    Pair(dx / 3.0, dy / 3.0)
+                } else {
+                    Pair((after.x - start.x) * smoothness / 6.0, (after.y - start.y) * smoothness / 6.0)
+                }
+
+                val c1x = start.x + startTangent.first
+                val c1y = start.y + startTangent.second
+                val c2x = end.x - endTangent.first
+                val c2y = end.y - endTangent.second
+                append(" C ")
+                    .append(number(c1x)).append(" ").append(number(c1y)).append(" ")
+                    .append(number(c2x)).append(" ").append(number(c2y)).append(" ")
+                    .append(end.x).append(" ").append(end.y)
+            }
+            append(" Z")
+        }
+    }
+
+    private fun isCorner(points: List<Point>, index: Int): Boolean {
+        val count = points.size
+        val previous = points[(index - 1 + count) % count]
+        val current = points[index]
+        val next = points[(index + 1) % count]
+        val ax = (current.x - previous.x).toDouble()
+        val ay = (current.y - previous.y).toDouble()
+        val bx = (next.x - current.x).toDouble()
+        val by = (next.y - current.y).toDouble()
+        val al = hypot(ax, ay)
+        val bl = hypot(bx, by)
+        if (al < 0.001 || bl < 0.001) return true
+        val cosine = ((ax * bx + ay * by) / (al * bl)).coerceIn(-1.0, 1.0)
+        // A turn sharper than roughly 42 degrees is treated as an intentional corner.
+        return cosine < 0.743
+    }
+
+    private fun toLinePath(points: List<Point>): String = buildString {
+        append("M ").append(points[0].x).append(" ").append(points[0].y)
+        points.drop(1).forEach { append(" L ").append(it.x).append(" ").append(it.y) }
+        append(" Z")
+    }
+
+    private fun number(value: Double): String {
+        val rounded = (value * 1000.0).toLong() / 1000.0
+        return String.format(Locale.US, "%.3f", rounded).trimEnd('0').trimEnd('.')
     }
 
     private fun simplifyOpen(points: List<Point>, tolerance: Double): List<Point> {
