@@ -45,13 +45,13 @@ object VectorEngine {
         }.joinToString(" ")
 
         return buildString {
-            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\\n")
+            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
             append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"").append(bitmap.width)
                 .append("\" height=\"").append(bitmap.height).append("\" viewBox=\"0 0 ")
-                .append(bitmap.width).append(" ").append(bitmap.height).append("\">\\n")
+                .append(bitmap.width).append(" ").append(bitmap.height).append("\">\n")
             append("<path d=\"").append(pathData)
                 .append("\" fill=\"#000000\" fill-rule=\"evenodd\" clip-rule=\"evenodd\" ")
-                .append("stroke=\"none\" shape-rendering=\"geometricPrecision\"/>\\n</svg>")
+                .append("stroke=\"none\" shape-rendering=\"geometricPrecision\"/>\n</svg>")
         }
     }
 
@@ -64,15 +64,15 @@ object VectorEngine {
             if (simplifyTolerance > 0.0) simplifyClosed(it, simplifyTolerance) else it
         }
         return buildString {
-            append("0\\nSECTION\\n2\\nHEADER\\n9\\n\\$INSUNITS\\n70\\n4\\n0\\nENDSEC\\n")
-            append("0\\nSECTION\\n2\\nENTITIES\\n")
+            append("0\nSECTION\n2\nHEADER\n9\n\\$INSUNITS\n70\n4\n0\nENDSEC\n")
+            append("0\nSECTION\n2\nENTITIES\n")
             shapes.filter { it.size >= 3 }.forEach { points ->
-                append("0\\nLWPOLYLINE\\n8\\nVECTORFORGE\\n90\\n").append(points.size).append("\\n70\\n1\\n")
+                append("0\nLWPOLYLINE\n8\nVECTORFORGE\n90\n").append(points.size).append("\n70\n1\n")
                 points.forEach { point ->
-                    append("10\\n").append(point.x).append("\\n20\\n").append(bitmap.height - point.y).append("\\n")
+                    append("10\n").append(point.x).append("\n20\n").append(bitmap.height - point.y).append("\n")
                 }
             }
-            append("0\\nENDSEC\\n0\\nEOF\\n")
+            append("0\nENDSEC\n0\nEOF\n")
         }
     }
 
