@@ -147,6 +147,7 @@ object VectorEngine {
         return result
     }
 
+    /** Counts connected vector regions and their source contour vertices. */
     fun analyze(bitmap: Bitmap, minAreaPixels: Int = 1): List<ContourInfo> =
         contours(bitmap, minAreaPixels).map { points ->
             var perimeter = 0.0
@@ -236,8 +237,8 @@ object VectorEngine {
         val bl = hypot(bx, by)
         if (al < 0.001 || bl < 0.001) return true
         val cosine = ((ax * bx + ay * by) / (al * bl)).coerceIn(-1.0, 1.0)
-        // A turn sharper than roughly 42 degrees is treated as an intentional corner.
-        return cosine < 0.743
+        // Preserve pronounced corners (> about 65 degrees); smooth shallow raster steps.
+        return cosine < 0.423
     }
 
     private fun toLinePath(points: List<Point>): String = buildString {
