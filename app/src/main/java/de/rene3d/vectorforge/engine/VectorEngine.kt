@@ -29,8 +29,7 @@ object VectorEngine {
         val innerCutouts: Int,
         val sourceNodes: Int,
         val optimizedNodes: Int,
-        val invalidContours: Int,
-        val duplicateContoursRemoved: Int
+        val invalidContours: Int
     )
 
     private data class Edge(val from: Point, val to: Point, val direction: Int)
@@ -181,8 +180,7 @@ object VectorEngine {
             innerCutouts = holes,
             sourceNodes = sourceNodes,
             optimizedNodes = optimizedNodes,
-            invalidContours = invalid,
-            duplicateContoursRemoved = 0
+            invalidContours = invalid
         )
     }
 
