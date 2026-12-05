@@ -23,6 +23,15 @@ object VectorEngine {
         val perimeterPixels: Double,
         val isClockwise: Boolean
     )
+    data class QualityReport(
+        val contourCount: Int,
+        val outerContours: Int,
+        val innerCutouts: Int,
+        val sourceNodes: Int,
+        val optimizedNodes: Int,
+        val invalidContours: Int,
+        val duplicateContoursRemoved: Int
+    )
 
     private data class Edge(val from: Point, val to: Point, val direction: Int)
 
@@ -140,11 +149,61 @@ object VectorEngine {
             }
 
             if (closed && contour.size >= 3 && area(contour) >= minAreaPixels) {
-                val compact = removeCollinear(contour)
-                if (compact.size >= 3) result += compact
+                val compact = removeCollinear(removeDuplicateNeighbors(contour))
+                if (compact.size >= 3 && area(compact) > 0.0) result += compact
             }
         }
-        return result
+        // Identical rings can be emitted at shared raster junctions. Keep one copy,
+        // treating a reversed traversal as the same geometric contour.
+        return result.distinctBy { canonicalContourKey(it) }
+    }
+
+    /** Geometry-focused report used by the editor before exporting an SVG. */
+    fun qualityReport(bitmap: Bitmap, minAreaPixels: Int = 1, simplifyTolerance: Double = 0.0): QualityReport {
+        val rings = contours(bitmap, minAreaPixels)
+        var invalid = 0
+        var outer = 0
+        var holes = 0
+        var sourceNodes = 0
+        var optimizedNodes = 0
+        rings.forEach { ring ->
+            sourceNodes += ring.size
+            val hasZeroLengthEdge = ring.indices.any { i ->
+                ring[i] == ring[(i + 1) % ring.size]
+            }
+            if (ring.size < 3 || area(ring) <= 0.0 || hasZeroLengthEdge) invalid++
+            if (signedArea(ring) > 0.0) outer++ else holes++
+            optimizedNodes += simplifyClosed(ring, simplifyTolerance.coerceAtLeast(0.0)).size
+        }
+        return QualityReport(
+            contourCount = rings.size,
+            outerContours = outer,
+            innerCutouts = holes,
+            sourceNodes = sourceNodes,
+            optimizedNodes = optimizedNodes,
+            invalidContours = invalid,
+            duplicateContoursRemoved = 0
+        )
+    }
+
+    private fun removeDuplicateNeighbors(points: List<Point>): List<Point> {
+        if (points.isEmpty()) return points
+        val compact = ArrayList<Point>(points.size)
+        points.forEach { point -> if (compact.lastOrNull() != point) compact += point }
+        if (compact.size > 1 && compact.first() == compact.last()) compact.removeAt(compact.lastIndex)
+        return compact
+    }
+
+    private fun canonicalContourKey(points: List<Point>): String {
+        if (points.isEmpty()) return ""
+        val start = points.indices.minWithOrNull(compareBy<Int>({ points[it].x }, { points[it].y })) ?: 0
+        val forward = (points.indices).map { points[(start + it) % points.size] }
+        val reverseStart = points.indices.minWithOrNull(compareBy<Int>({ points[it].x }, { points[it].y })) ?: 0
+        val reverse = (points.indices).map { points[(reverseStart - it + points.size) % points.size] }
+        fun encode(ring: List<Point>) = ring.joinToString(";") { "${it.x},${it.y}" }
+        val a = encode(forward)
+        val b = encode(reverse)
+        return if (a <= b) a else b
     }
 
     /** Counts connected vector regions and their source contour vertices. */
@@ -156,7 +215,7 @@ object VectorEngine {
                 val b = points[(index + 1) % points.size]
                 perimeter += hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble())
             }
-            ContourInfo(points, area(points), perimeter, signedArea(points) < 0.0)
+            ContourInfo(points, area(points), perimeter, signedArea(points) > 0.0)
         }
 
     /**
