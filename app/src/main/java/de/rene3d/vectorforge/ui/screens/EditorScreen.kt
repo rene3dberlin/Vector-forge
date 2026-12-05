@@ -76,6 +76,7 @@ fun EditorScreen(projectId: String? = null) {
     var brightness by remember { mutableFloatStateOf(0f) }
     var minArea by remember { mutableFloatStateOf(1f) }
     var simplify by remember { mutableFloatStateOf(0f) }
+    var curveSmoothness by remember { mutableFloatStateOf(0.82f) }
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     var latestPreview by remember { mutableStateOf<Bitmap?>(null) }
@@ -125,7 +126,7 @@ fun EditorScreen(projectId: String? = null) {
             val bitmap = latestPreview
             scope.launch {
                 try {
-                    val svg = withContext(Dispatchers.Default) { VectorEngine.svg(bitmap ?: throw IllegalStateException("Keine Vorschau vorhanden"), minArea.toInt(), simplify.toDouble()) }
+                    val svg = withContext(Dispatchers.Default) { VectorEngine.svg(bitmap ?: throw IllegalStateException("Keine Vorschau vorhanden"), minArea.toInt(), simplify.toDouble(), curveSmoothness.toDouble()) }
                     withContext(Dispatchers.IO) {
                         context.contentResolver.openOutputStream(uri)?.use { it.write(svg.toByteArray(Charsets.UTF_8)) }
                             ?: throw IllegalStateException("Datei konnte nicht angelegt werden.")
@@ -214,6 +215,15 @@ fun EditorScreen(projectId: String? = null) {
         }
     }
     latestPreview = preview
+    val vectorStats = remember(preview, minArea, simplify) {
+        preview?.let { bitmap ->
+            val contours = VectorEngine.analyze(bitmap, minArea.toInt())
+            val optimizedNodes = contours.sumOf { info ->
+                VectorEngine.simplifyClosed(info.points, max(0.75, simplify.toDouble())).size
+            }
+            Triple(contours.size, contours.sumOf { it.points.size }, optimizedNodes)
+        }
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -233,6 +243,7 @@ fun EditorScreen(projectId: String? = null) {
                 status = null
                 minArea = 1f
                 simplify = 0f
+                curveSmoothness = 0.82f
             }) { Text("Zurücksetzen") }
         }
         if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error)
@@ -291,6 +302,18 @@ fun EditorScreen(projectId: String? = null) {
             Slider(value = minArea, onValueChange = { minArea = it }, valueRange = 1f..100f)
             Text("Pfad vereinfachen: ${"%.1f".format(simplify)} px")
             Slider(value = simplify, onValueChange = { simplify = it }, valueRange = 0f..4f)
+            Text("Kurvenglättung: ${"%.0f".format(curveSmoothness * 100)} %")
+            Slider(value = curveSmoothness, onValueChange = { curveSmoothness = it }, valueRange = 0f..1f)
+            vectorStats?.let { stats ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("SVG-Qualitätscheck", style = MaterialTheme.typography.titleMedium)
+                        Text("${stats.first} geschlossene Konturen erkannt")
+                        Text("${stats.second} Ausgangs-Knoten → ${stats.third} optimierte Knoten")
+                        Text("Echte Vektorpfade · keine eingebettete Bitmap", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
             OutlinedButton(onClick = {
                 scope.launch {
                     try {
