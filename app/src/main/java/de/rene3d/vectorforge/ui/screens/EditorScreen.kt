@@ -217,11 +217,7 @@ fun EditorScreen(projectId: String? = null) {
     latestPreview = preview
     val vectorStats = remember(preview, minArea, simplify) {
         preview?.let { bitmap ->
-            val contours = VectorEngine.analyze(bitmap, minArea.toInt())
-            val optimizedNodes = contours.sumOf { info ->
-                VectorEngine.simplifyClosed(info.points, max(0.75, simplify.toDouble())).size
-            }
-            Triple(contours.size, contours.sumOf { it.points.size }, optimizedNodes)
+            VectorEngine.qualityReport(bitmap, minArea.toInt(), max(0.75, simplify.toDouble()))
         }
     }
 
@@ -308,8 +304,10 @@ fun EditorScreen(projectId: String? = null) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("SVG-Qualitätscheck", style = MaterialTheme.typography.titleMedium)
-                        Text("${stats.first} geschlossene Konturen erkannt")
-                        Text("${stats.second} Ausgangs-Knoten → ${stats.third} optimierte Knoten")
+                        Text("${stats.contourCount} geschlossene Konturen erkannt")
+                        Text("${stats.outerContours} Außenkonturen · ${stats.innerCutouts} Innenaussparungen")
+                        Text("${stats.sourceNodes} Ausgangs-Knoten → ${stats.optimizedNodes} optimierte Knoten")
+                        Text(if (stats.invalidContours == 0) "Geometrieprüfung: keine offenen oder degenerierten Konturen erkannt" else "Achtung: ${stats.invalidContours} Konturen bitte prüfen", color = if (stats.invalidContours == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
                         Text("Echte Vektorpfade · keine eingebettete Bitmap", style = MaterialTheme.typography.bodySmall)
                     }
                 }
