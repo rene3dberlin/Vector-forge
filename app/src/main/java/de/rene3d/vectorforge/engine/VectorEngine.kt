@@ -325,8 +325,7 @@ object VectorEngine {
             val d = toBezierPath(points, curveSmoothness)
             // Construct a path from the same fitted contour geometry, preserving holes via even-odd fill.
             path.moveTo(points.first().x.toFloat(), points.first().y.toFloat())
-            if (curveSmoothness <= 0.001f || points.size < 5) {
-                points.drop(1).forEach { path.lineTo(it.x.toFloat(), it.y.toFloat()) }
+            if (curveSmoothness <= 0.001 || points.size < 5) {
             } else {
                 val corners = points.indices.filter { isCorner(points, it) }
                 if (corners.size >= 2) {
@@ -340,7 +339,7 @@ object VectorEngine {
                         val a = span.first(); val b = span.last()
                         val before = points[(startIndex - 1 + count) % count]
                         val after = points[(endIndex + 1) % count]
-                        val handle = hypot((b.x-a.x).toDouble(), (b.y-a.y).toDouble()) * curveSmoothness.coerceIn(0f,1f) * 0.36
+                        val handle = hypot((b.x-a.x).toDouble(), (b.y-a.y).toDouble()) * curveSmoothness.coerceIn(0.0,1.0) * 0.36
                         val sx = (span[1].x-before.x).toDouble(); val sy = (span[1].y-before.y).toDouble()
                         val ex = (after.x-span[span.lastIndex-1].x).toDouble(); val ey = (after.y-span[span.lastIndex-1].y).toDouble()
                         val sl = hypot(sx,sy).coerceAtLeast(0.001); val el = hypot(ex,ey).coerceAtLeast(0.001)
