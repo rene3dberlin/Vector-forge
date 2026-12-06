@@ -214,6 +214,11 @@ fun EditorScreen(projectId: String? = null) {
             convertBitmap(original!!, preset, threshold.toInt(), contrast, brightness.toInt())
         }
     }
+    val vectorizedPreview by produceState<Bitmap?>(initialValue = null, preview, minArea, simplify, curveSmoothness) {
+        value = if (preview == null) null else withContext(Dispatchers.Default) {
+            VectorEngine.vectorPreview(preview!!, minArea.toInt(), max(0.75, simplify.toDouble()), curveSmoothness.toDouble())
+        }
+    }
     latestPreview = preview
     val vectorStats = remember(preview, minArea, simplify) {
         preview?.let { bitmap ->
@@ -284,6 +289,26 @@ fun EditorScreen(projectId: String? = null) {
         }
 
         if (preview != null) {
+            Text("Original und Vektor vergleichen", style = MaterialTheme.typography.titleLarge)
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.fillMaxWidth(0.5f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Original", style = MaterialTheme.typography.titleSmall)
+                            Image(bitmap = original!!.asImageBitmap(), contentDescription = "Originalbild", modifier = Modifier.fillMaxWidth().height(150.dp), contentScale = ContentScale.Fit)
+                        }
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("SVG-Vektor", style = MaterialTheme.typography.titleSmall)
+                            if (vectorizedPreview != null) {
+                                Image(bitmap = vectorizedPreview!!.asImageBitmap(), contentDescription = "Gerenderte SVG-Vektorkonturen", modifier = Modifier.fillMaxWidth().height(150.dp), contentScale = ContentScale.Fit)
+                            } else {
+                                Text("Vektor wird berechnet …")
+                            }
+                        }
+                    }
+                    Text("Rechts siehst du die aus den Konturen erzeugte und geglättete Vektorform.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
             Text("Live-Vorschau", style = MaterialTheme.typography.titleLarge)
             Card(Modifier.fillMaxWidth()) {
                 Image(
