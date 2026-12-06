@@ -304,7 +304,7 @@ object VectorEngine {
             append(" Z")
         }
 
-    /** Rasterizes the exact same closed Bézier contours used by SVG export for visual comparison. */
+    /** Rasterizes the same fitted contour geometry used by SVG export for visual comparison. */
     fun vectorPreview(
         bitmap: Bitmap,
         minAreaPixels: Int = 1,
@@ -321,43 +321,66 @@ object VectorEngine {
         val path = android.graphics.Path().apply { fillType = android.graphics.Path.FillType.EVEN_ODD }
         contours(bitmap, minAreaPixels).forEach { raw ->
             val points = simplifyClosed(raw, max(0.75, simplifyTolerance))
-            if (points.size < 3) return@forEach
-            val d = toBezierPath(points, curveSmoothness)
-            // Construct a path from the same fitted contour geometry, preserving holes via even-odd fill.
-            path.moveTo(points.first().x.toFloat(), points.first().y.toFloat())
-            if (curveSmoothness <= 0.001 || points.size < 5) {
-            } else {
-                val corners = points.indices.filter { isCorner(points, it) }
-                if (corners.size >= 2) {
-                    val count = points.size
-                    corners.forEachIndexed { ci, startIndex ->
-                        val endIndex = corners[(ci + 1) % corners.size]
-                        val span = ArrayList<Point>()
-                        var idx = startIndex
-                        span += points[idx]
-                        while (idx != endIndex) { idx = (idx + 1) % count; span += points[idx]; if (span.size > count + 1) break }
-                        val a = span.first(); val b = span.last()
-                        val before = points[(startIndex - 1 + count) % count]
-                        val after = points[(endIndex + 1) % count]
-                        val handle = hypot((b.x-a.x).toDouble(), (b.y-a.y).toDouble()) * curveSmoothness.coerceIn(0.0,1.0) * 0.36
-                        val sx = (span[1].x-before.x).toDouble(); val sy = (span[1].y-before.y).toDouble()
-                        val ex = (after.x-span[span.lastIndex-1].x).toDouble(); val ey = (after.y-span[span.lastIndex-1].y).toDouble()
-                        val sl = hypot(sx,sy).coerceAtLeast(0.001); val el = hypot(ex,ey).coerceAtLeast(0.001)
-                        path.cubicTo((a.x+sx/sl*handle).toFloat(), (a.y+sy/sl*handle).toFloat(),
-                            (b.x-ex/el*handle).toFloat(), (b.y-ey/el*handle).toFloat(), b.x.toFloat(), b.y.toFloat())
-                    }
-                } else {
-                    for (i in points.indices) {
-                        val a=points[i]; val b=points[(i+1)%points.size]; val prev=points[(i-1+points.size)%points.size]; val next=points[(i+2)%points.size]
-                        path.cubicTo((a.x+(b.x-prev.x)*curveSmoothness/6f), (a.y+(b.y-prev.y)*curveSmoothness/6f),
-                            (b.x-(next.x-a.x)*curveSmoothness/6f), (b.y-(next.y-a.y)*curveSmoothness/6f), b.x.toFloat(), b.y.toFloat())
-                    }
-                }
-            }
-            path.close()
+            if (points.size >= 3) appendBezierToPath(path, points, curveSmoothness)
         }
         canvas.drawPath(path, paint)
         return output
+    }
+
+    private fun appendBezierToPath(path: android.graphics.Path, points: List<Point>, smoothness: Double) {
+        val count = points.size
+        val corners = points.indices.filter { isCorner(points, it) }
+        val start = if (corners.isNotEmpty()) corners.first() else 0
+        path.moveTo(points[start].x.toFloat(), points[start].y.toFloat())
+        if (smoothness <= 0.001 || points.size < 5) {
+            for (step in 1..count) {
+                val point = points[(start + step) % count]
+                path.lineTo(point.x.toFloat(), point.y.toFloat())
+            }
+        } else if (corners.size >= 2) {
+            corners.forEachIndexed { ci, startIndex ->
+                val endIndex = corners[(ci + 1) % corners.size]
+                val span = ArrayList<Point>()
+                var index = startIndex
+                span += points[index]
+                while (index != endIndex) {
+                    index = (index + 1) % count
+                    span += points[index]
+                    if (span.size > count + 1) break
+                }
+                val a = span.first()
+                val b = span.last()
+                val before = points[(startIndex - 1 + count) % count]
+                val after = points[(endIndex + 1) % count]
+                val handle = hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble()) * smoothness.coerceIn(0.0, 1.0) * 0.36
+                val sx = (span[1].x - before.x).toDouble()
+                val sy = (span[1].y - before.y).toDouble()
+                val ex = (after.x - span[span.lastIndex - 1].x).toDouble()
+                val ey = (after.y - span[span.lastIndex - 1].y).toDouble()
+                val sl = hypot(sx, sy).coerceAtLeast(0.001)
+                val el = hypot(ex, ey).coerceAtLeast(0.001)
+                path.cubicTo(
+                    (a.x + sx / sl * handle).toFloat(), (a.y + sy / sl * handle).toFloat(),
+                    (b.x - ex / el * handle).toFloat(), (b.y - ey / el * handle).toFloat(),
+                    b.x.toFloat(), b.y.toFloat()
+                )
+            }
+        } else {
+            for (i in points.indices) {
+                val a = points[i]
+                val b = points[(i + 1) % count]
+                val previous = points[(i - 1 + count) % count]
+                val next = points[(i + 2) % count]
+                path.cubicTo(
+                    (a.x + (b.x - previous.x) * smoothness / 6.0).toFloat(),
+                    (a.y + (b.y - previous.y) * smoothness / 6.0).toFloat(),
+                    (b.x - (next.x - a.x) * smoothness / 6.0).toFloat(),
+                    (b.y - (next.y - a.y) * smoothness / 6.0).toFloat(),
+                    b.x.toFloat(), b.y.toFloat()
+                )
+            }
+        }
+        path.close()
     }
 
     private fun isCorner(points: List<Point>, index: Int): Boolean {
