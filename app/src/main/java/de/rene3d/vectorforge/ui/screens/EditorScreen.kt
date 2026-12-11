@@ -380,6 +380,15 @@ private fun calculateSample(width: Int, height: Int): Int {
 }
 
 private fun convertBitmap(source: Bitmap, preset: ConversionPreset, threshold: Int, contrast: Float, brightness: Int): Bitmap {
+    if (preset == ConversionPreset.SILHOUETTE ||
+        preset == ConversionPreset.CNC_3D ||
+        preset == ConversionPreset.STENCIL ||
+        preset == ConversionPreset.CUSTOM
+    ) {
+        return de.rene3d.vectorforge.engine.AdvancedLogoProcessor.process(
+            source, threshold, contrast, brightness
+        )
+    }
     val w = source.width
     val h = source.height
     val pixels = IntArray(w * h)
